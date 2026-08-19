@@ -806,6 +806,73 @@ function showToast(message) {
 
 function scrollToCreate() { $("#create").scrollIntoView({ behavior: "smooth" }); }
 
+const ONBOARDING_KEY = "yomuyoru-onboarding-seen";
+let onboardingStep = 0;
+let onboardingReturnFocus = null;
+
+function hasSeenOnboarding() {
+  try { return localStorage.getItem(ONBOARDING_KEY) === "1"; }
+  catch { return false; }
+}
+
+function rememberOnboarding() {
+  try { localStorage.setItem(ONBOARDING_KEY, "1"); }
+  catch { /* The guide can still be used when storage is unavailable. */ }
+}
+
+function renderOnboarding() {
+  $$("[data-onboarding-step]").forEach((slide, index) => {
+    const active = index === onboardingStep;
+    slide.classList.toggle("active", active);
+    slide.setAttribute("aria-hidden", String(!active));
+  });
+  $$("[data-onboarding-dot]").forEach((dot, index) => {
+    const active = index === onboardingStep;
+    dot.classList.toggle("active", active);
+    dot.setAttribute("aria-current", active ? "step" : "false");
+  });
+  $(".onboarding-dots").setAttribute("aria-label", `使い方ガイド ${onboardingStep + 1} / 3`);
+  $("#onboardingBack").hidden = onboardingStep === 0;
+  $("#onboardingNext").innerHTML = onboardingStep === 2
+    ? "物語をつくってみる <span aria-hidden=\"true\">→</span>"
+    : "次へ <span aria-hidden=\"true\">→</span>";
+}
+
+function openOnboarding({ force = false } = {}) {
+  if (!force && hasSeenOnboarding()) return;
+  onboardingReturnFocus = document.activeElement;
+  onboardingStep = 0;
+  renderOnboarding();
+  const guide = $("#onboarding");
+  guide.classList.add("open");
+  guide.setAttribute("aria-hidden", "false");
+  document.body.style.overflow = "hidden";
+  setTimeout(() => $("#skipOnboarding").focus(), 80);
+}
+
+function closeOnboarding({ startCreating = false } = {}) {
+  rememberOnboarding();
+  const guide = $("#onboarding");
+  guide.classList.remove("open");
+  guide.setAttribute("aria-hidden", "true");
+  if (!$("#reader").classList.contains("open") && !$("#voicePicker").classList.contains("open")) {
+    document.body.style.overflow = "";
+  }
+  if (startCreating) {
+    setTimeout(() => {
+      scrollToCreate();
+      $(".genre-card.selected")?.focus({ preventScroll: true });
+    }, 240);
+  } else if (onboardingReturnFocus instanceof HTMLElement) {
+    setTimeout(() => onboardingReturnFocus.focus({ preventScroll: true }), 80);
+  }
+}
+
+function goToOnboardingStep(step) {
+  onboardingStep = Math.max(0, Math.min(2, step));
+  renderOnboarding();
+}
+
 $$(".genre-card").forEach((button) => button.addEventListener("click", () => {
   state.genre = button.dataset.genre;
   $$(".genre-card").forEach(item => {
@@ -822,6 +889,15 @@ $$("#lengthChoice button").forEach(button => button.addEventListener("click", ()
 
 $$("[data-scroll='create'], #heroCreate, #headerCreate").forEach(button => button.addEventListener("click", scrollToCreate));
 $("#headerShare").addEventListener("click", shareApp);
+[$("#guideButton"), $("#footerGuide")].forEach(button => button.addEventListener("click", () => openOnboarding({ force: true })));
+$("#skipOnboarding").addEventListener("click", () => closeOnboarding());
+$$("[data-close-onboarding]").forEach(element => element.addEventListener("click", () => closeOnboarding()));
+$("#onboardingBack").addEventListener("click", () => goToOnboardingStep(onboardingStep - 1));
+$("#onboardingNext").addEventListener("click", () => {
+  if (onboardingStep === 2) closeOnboarding({ startCreating: true });
+  else goToOnboardingStep(onboardingStep + 1);
+});
+$$("[data-onboarding-dot]").forEach(dot => dot.addEventListener("click", () => goToOnboardingStep(Number(dot.dataset.onboardingDot))));
 $("#surpriseMe").addEventListener("click", () => {
   const keys = Object.keys(genres);
   state.genre = keys[Math.floor(Math.random() * keys.length)];
@@ -867,8 +943,16 @@ $("#mobileFavorites").addEventListener("click", () => {
 });
 
 document.addEventListener("keydown", event => {
-  if (event.key === "Escape" && $("#voicePicker").classList.contains("open")) closeVoicePicker();
+  if (event.key === "Escape" && $("#onboarding").classList.contains("open")) closeOnboarding();
+  else if (event.key === "Escape" && $("#voicePicker").classList.contains("open")) closeVoicePicker();
   else if (event.key === "Escape" && $("#reader").classList.contains("open")) closeReader();
+  if (event.key === "Tab" && $("#onboarding").classList.contains("open")) {
+    const focusable = $$("button:not([hidden])", $("#onboarding"));
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  }
   if (event.code === "Space" && $("#reader").classList.contains("open") && !["INPUT", "BUTTON"].includes(document.activeElement.tagName)) {
     event.preventDefault();
     toggleSpeech();
@@ -884,3 +968,4 @@ if ("speechSynthesis" in window) {
 updateVoiceStyleSelection();
 updateVoiceButton();
 renderShelf();
+setTimeout(() => openOnboarding({ force: new URLSearchParams(location.search).has("guide") }), 260);

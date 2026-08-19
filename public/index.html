@@ -28,6 +28,7 @@
           <a href="#create">物語をつくる</a>
           <a href="#library">本棚</a>
           <a href="#about">よむよるとは</a>
+          <button class="nav-guide" id="guideButton" type="button">使い方</button>
         </nav>
         <div class="header-actions">
           <button class="header-share" id="headerShare" aria-label="よむよるをシェア"><span aria-hidden="true">↗</span> シェア</button>
@@ -176,9 +177,75 @@
       <footer>
         <a class="brand footer-brand" href="#top"><span>☾</span> よむよる</a>
         <p>物語を、聴く夜。</p>
-        <div><a href="#about">このアプリについて</a><a href="#">利用規約</a><a href="#">プライバシー</a></div>
+        <div><button class="footer-link" id="footerGuide" type="button">使い方</button><a href="#about">このアプリについて</a><a href="#">利用規約</a><a href="#">プライバシー</a></div>
         <small>© 2026 YOMUYORU</small>
       </footer>
+    </div>
+
+    <div class="onboarding" id="onboarding" aria-hidden="true">
+      <div class="onboarding-backdrop" data-close-onboarding></div>
+      <section class="onboarding-panel" role="dialog" aria-modal="true" aria-label="よむよるの使い方">
+        <header class="onboarding-header">
+          <div class="onboarding-brand"><span aria-hidden="true">☾</span> よむよる</div>
+          <button class="onboarding-skip" id="skipOnboarding" type="button">スキップ</button>
+        </header>
+
+        <div class="onboarding-slides">
+          <article class="onboarding-slide active" data-onboarding-step="0">
+            <div class="onboarding-visual genre-demo" aria-hidden="true">
+              <span class="demo-moon">☾</span>
+              <div class="demo-caption">今夜の気分は？</div>
+              <div class="demo-genres">
+                <span class="selected"><i>✦</i>幻想</span>
+                <span><i>⌕</i>謎</span>
+                <span><i>♡</i>癒し</span>
+              </div>
+            </div>
+            <div class="onboarding-copy">
+              <p class="onboarding-step-label">STEP 01</p>
+              <h2 id="onboardingTitle">気分から<br />ジャンルを選ぶ</h2>
+              <p>ファンタジー、ミステリー、SFなど6つの世界から、今夜の気分に合うものを選びます。</p>
+            </div>
+          </article>
+
+          <article class="onboarding-slide" data-onboarding-step="1">
+            <div class="onboarding-visual create-demo" aria-hidden="true">
+              <span class="demo-star star-one">✦</span><span class="demo-star star-two">✦</span>
+              <div class="demo-book"><span></span></div>
+              <div class="demo-prompt">雨の駅、古い手紙、白い猫…</div>
+              <div class="demo-magic-button">✦ 物語をつくる</div>
+            </div>
+            <div class="onboarding-copy">
+              <p class="onboarding-step-label">STEP 02</p>
+              <h2>あなただけの<br />物語をつくる</h2>
+              <p>長さと入れたいものを決めたら、ボタンひとつであなただけの短編小説が生まれます。</p>
+            </div>
+          </article>
+
+          <article class="onboarding-slide" data-onboarding-step="2">
+            <div class="onboarding-visual listen-demo" aria-hidden="true">
+              <div class="demo-story-card"><span>☾</span><strong>月をあつめる郵便屋</strong><small>読み聞かせ中</small></div>
+              <div class="demo-wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+              <div class="demo-player"><span>♬ やわらか</span><b>▶</b><span>↗ シェア</span></div>
+            </div>
+            <div class="onboarding-copy">
+              <p class="onboarding-step-label">STEP 03</p>
+              <h2>好きな声で聴いて、<br />大切な人へ贈る</h2>
+              <p>声の種類と雰囲気を選んで読み聞かせ。気に入った物語は、公開リンクでかんたんに共有できます。</p>
+            </div>
+          </article>
+        </div>
+
+        <div class="onboarding-controls">
+          <button class="onboarding-back" id="onboardingBack" type="button">← 戻る</button>
+          <div class="onboarding-dots" aria-label="使い方ガイド 1 / 3">
+            <button class="active" data-onboarding-dot="0" type="button" aria-label="ステップ1"></button>
+            <button data-onboarding-dot="1" type="button" aria-label="ステップ2"></button>
+            <button data-onboarding-dot="2" type="button" aria-label="ステップ3"></button>
+          </div>
+          <button class="onboarding-next" id="onboardingNext" type="button">次へ <span aria-hidden="true">→</span></button>
+        </div>
+      </section>
     </div>
 
     <div class="reader" id="reader" aria-hidden="true">
