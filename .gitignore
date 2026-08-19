@@ -1,0 +1,4 @@
+.wrangler/
+.open-next/
+node_modules/
+dist/
