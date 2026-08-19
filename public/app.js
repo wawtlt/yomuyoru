@@ -740,7 +740,7 @@ const PUBLIC_APP_URL = "https://yomuyoru-stories.waub.chatgpt.site/";
 
 function appShareUrl() {
   const isPublicWeb = location.protocol === "https:" && !["localhost", "127.0.0.1"].includes(location.hostname);
-  return isPublicWeb ? new URL("/", location.origin).href : PUBLIC_APP_URL;
+  return isPublicWeb ? new URL("./", location.href).href : PUBLIC_APP_URL;
 }
 
 async function copyShareText(text) {
