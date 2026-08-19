@@ -736,23 +736,63 @@ function updateFavoriteButton() {
   $("#favoriteButton").setAttribute("aria-label", active ? "お気に入りから外す" : "お気に入りに追加");
 }
 
-async function shareStory() {
-  if (!state.activeStory) return;
-  const text = `「${state.activeStory.title}」\n\n${state.activeStory.paragraphs.join("\n\n")}\n\n— よむよる`;
+const PUBLIC_APP_URL = "https://yomuyoru-stories.waub.chatgpt.site/";
+
+function appShareUrl() {
+  const isPublicWeb = location.protocol === "https:" && !["localhost", "127.0.0.1"].includes(location.hostname);
+  return isPublicWeb ? new URL("/", location.origin).href : PUBLIC_APP_URL;
+}
+
+async function copyShareText(text) {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  document.body.appendChild(textarea);
+  textarea.select();
+  const copied = document.execCommand("copy");
+  textarea.remove();
+  if (!copied) throw new Error("copy failed");
+}
+
+async function sharePayload({ title, text, copiedMessage }) {
+  const url = appShareUrl();
   try {
     if (navigator.share) {
-      await navigator.share({ title: state.activeStory.title, text });
+      await navigator.share({ title, text, url });
       showToast("シェアしました");
     } else {
-      await navigator.clipboard.writeText(text);
-      showToast("物語をコピーしました");
+      await copyShareText(`${text}\n\n${url}`);
+      showToast(copiedMessage);
     }
   } catch (error) {
     if (error.name !== "AbortError") {
-      try { await navigator.clipboard.writeText(text); showToast("物語をコピーしました"); }
+      try { await copyShareText(`${text}\n\n${url}`); showToast(copiedMessage); }
       catch { showToast("シェアできませんでした"); }
     }
   }
+}
+
+async function shareApp() {
+  await sharePayload({
+    title: "よむよる — 物語を、聴く夜。",
+    text: "ジャンルと気分から短編小説をつくり、いろいろな声で楽しめる『よむよる』。あなたも今夜の物語をつくってみませんか？",
+    copiedMessage: "公開リンクをコピーしました",
+  });
+}
+
+async function shareStory() {
+  if (!state.activeStory) return;
+  const excerpt = state.activeStory.paragraphs[0].slice(0, 90);
+  await sharePayload({
+    title: `「${state.activeStory.title}」— よむよる`,
+    text: `「${state.activeStory.title}」\n\n${excerpt}${state.activeStory.paragraphs[0].length > 90 ? "…" : ""}\n\n続きを読む・自分の物語をつくる`,
+    copiedMessage: "物語と公開リンクをコピーしました",
+  });
 }
 
 let toastTimer;
@@ -781,6 +821,7 @@ $$("#lengthChoice button").forEach(button => button.addEventListener("click", ()
 }));
 
 $$("[data-scroll='create'], #heroCreate, #headerCreate").forEach(button => button.addEventListener("click", scrollToCreate));
+$("#headerShare").addEventListener("click", shareApp);
 $("#surpriseMe").addEventListener("click", () => {
   const keys = Object.keys(genres);
   state.genre = keys[Math.floor(Math.random() * keys.length)];
