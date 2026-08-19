@@ -92,11 +92,34 @@ const state = {
   history: JSON.parse(localStorage.getItem("yomuyoru-history") || "[]"),
   utterance: null,
   speaking: false,
+  paused: false,
   startedAt: 0,
   elapsed: 0,
   duration: 300,
   progressTimer: null,
   speed: 1,
+  voiceStyle: localStorage.getItem("yomuyoru-voice-style") || "natural",
+  selectedVoiceURI: localStorage.getItem("yomuyoru-voice-uri") || "",
+  voices: [],
+  chunks: [],
+  chunkIndex: 0,
+  chunkOffset: 0,
+  chunkCharIndex: 0,
+  chunkStartChar: 0,
+  spokenChars: 0,
+  totalChars: 0,
+  speechToken: 0,
+  chunkTimer: null,
+  pickerWasSpeaking: false,
+  pickerWasPaused: false,
+  pickerPositionChars: 0,
+};
+
+const voiceStyles = {
+  natural: { label: "自然", rate: 1, pitch: 1 },
+  gentle: { label: "やわらか", rate: 0.92, pitch: 1.08 },
+  calm: { label: "落ち着き", rate: 0.86, pitch: 0.88 },
+  bright: { label: "明るめ", rate: 1.06, pitch: 1.14 },
 };
 
 const $ = (selector, context = document) => context.querySelector(selector);
@@ -200,6 +223,10 @@ function escapeText(text) {
   return span.innerHTML;
 }
 
+function escapeAttribute(text) {
+  return escapeText(text).replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
 function showGenerating() {
   const overlay = $("#generating");
   const messages = ["舞台に月明かりを灯しています", "登場人物の足音を探しています", "物語の最後の一行を結んでいます"];
@@ -228,6 +255,7 @@ function openReader(story) {
   $("#readerMeta").textContent = `約${story.minutes || 5}分 ・ よむよる オリジナル`;
   $("#readerCover").style.background = genre.palette;
   $("#storyBody").innerHTML = story.paragraphs.map(p => `<p>${p}</p>`).join("");
+  prepareNarration();
   $("#readerScroll").scrollTop = 0;
   $("#totalTime").textContent = formatTime(state.duration);
   updateProgress(0);
@@ -251,60 +279,196 @@ function toggleSpeech() {
     showToast("このブラウザは読み上げに対応していません");
     return;
   }
-  if (speechSynthesis.speaking && state.speaking) {
+
+  if (state.speaking) {
+    updateCurrentChunkProgress();
     speechSynthesis.pause();
     state.speaking = false;
-    state.elapsed += (Date.now() - state.startedAt) / 1000 * state.speed;
+    state.paused = true;
+    state.chunkStartChar = state.chunkCharIndex;
     $("#playButton").textContent = "▶";
     $("#playerStatus").textContent = "一時停止中";
     stopProgressTimer();
     return;
   }
-  if (speechSynthesis.paused && state.utterance) {
+
+  if (state.paused && state.utterance && speechSynthesis.paused) {
     speechSynthesis.resume();
     state.speaking = true;
+    state.paused = false;
     state.startedAt = Date.now();
     $("#playButton").textContent = "❚❚";
-    $("#playerStatus").textContent = "読み聞かせ中";
+    $("#playerStatus").textContent = `${currentVoiceLabel()}で読み聞かせ中`;
     startProgressTimer();
     return;
   }
 
-  const text = `${state.activeStory.title}。${state.activeStory.paragraphs.join("。")}`;
+  if (!state.chunks.length || state.chunkIndex >= state.chunks.length) prepareNarration();
+  speakCurrentChunk();
+}
+
+function normalizeNarrationText(text) {
+  return text
+    .replace(/[―—–]/g, "、")
+    .replace(/…+/g, "、")
+    .replace(/\s+/g, " ")
+    .replace(/。{2,}/g, "。")
+    .trim();
+}
+
+function splitNarrationSegment(segment) {
+  const normalized = normalizeNarrationText(segment);
+  const sentences = normalized.match(/[^。！？!?]+[。！？!?]?/g) || [normalized];
+  const chunks = [];
+  sentences.forEach((sentence) => {
+    const clean = sentence.trim();
+    if (!clean) return;
+    if (clean.length <= 115) {
+      chunks.push(clean);
+      return;
+    }
+    const parts = clean.match(/.{1,105}(?:[、,]|$)/g) || [clean];
+    parts.forEach(part => { if (part.trim()) chunks.push(part.trim()); });
+  });
+  return chunks;
+}
+
+function prepareNarration() {
+  if (!state.activeStory) return;
+  state.chunks = [state.activeStory.title, ...state.activeStory.paragraphs]
+    .flatMap(splitNarrationSegment)
+    .map(text => /[。！？!?]$/.test(text) ? text : `${text}。`);
+  state.chunkIndex = 0;
+  state.chunkOffset = 0;
+  state.chunkCharIndex = 0;
+  state.chunkStartChar = 0;
+  state.spokenChars = 0;
+  state.totalChars = state.chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+}
+
+function effectiveVoiceSettings() {
+  const style = voiceStyles[state.voiceStyle] || voiceStyles.natural;
+  return {
+    rate: Math.max(0.5, Math.min(2, state.speed * style.rate)),
+    pitch: style.pitch,
+  };
+}
+
+function selectedVoice() {
+  if (state.selectedVoiceURI) {
+    const chosen = state.voices.find(voice => voice.voiceURI === state.selectedVoiceURI);
+    if (chosen) return chosen;
+  }
+  return state.voices.find(voice => /natural|premium|enhanced|neural/i.test(voice.name))
+    || state.voices.find(voice => /google|microsoft|apple/i.test(voice.name))
+    || state.voices[0]
+    || null;
+}
+
+function currentVoiceLabel() {
+  const voice = selectedVoice();
+  const style = voiceStyles[state.voiceStyle] || voiceStyles.natural;
+  if (!voice || !state.selectedVoiceURI) return style.label;
+  return `${shortVoiceName(voice.name)}・${style.label}`;
+}
+
+function speakCurrentChunk() {
+  if (!("speechSynthesis" in window) || !state.chunks.length) return;
+  if (state.chunkIndex >= state.chunks.length) {
+    finishNarration();
+    return;
+  }
+
+  const fullChunk = state.chunks[state.chunkIndex];
+  const text = fullChunk.slice(state.chunkOffset);
+  if (!text) {
+    state.chunkIndex += 1;
+    state.chunkOffset = 0;
+    speakCurrentChunk();
+    return;
+  }
+
+  const token = state.speechToken;
   const utterance = new SpeechSynthesisUtterance(text);
-  utterance.lang = "ja-JP";
-  utterance.rate = state.speed;
-  const voices = speechSynthesis.getVoices();
-  const japaneseVoice = voices.find(voice => voice.lang?.toLowerCase().startsWith("ja"));
-  if (japaneseVoice) utterance.voice = japaneseVoice;
+  const settings = effectiveVoiceSettings();
+  const voice = selectedVoice();
+  utterance.lang = voice?.lang || "ja-JP";
+  utterance.rate = settings.rate;
+  utterance.pitch = settings.pitch;
+  utterance.volume = 1;
+  if (voice) utterance.voice = voice;
+
+  utterance.onboundary = event => {
+    if (token !== state.speechToken || typeof event.charIndex !== "number") return;
+    state.chunkCharIndex = Math.max(state.chunkCharIndex, event.charIndex);
+    updateNarrationProgress();
+  };
   utterance.onend = () => {
-    state.speaking = false;
-    state.elapsed = state.duration;
-    updateProgress(100);
-    $("#playButton").textContent = "▶";
-    $("#playerStatus").textContent = "読み終わりました";
-    stopProgressTimer();
+    if (token !== state.speechToken) return;
+    state.spokenChars += text.length;
+    state.chunkIndex += 1;
+    state.chunkOffset = 0;
+    state.chunkCharIndex = 0;
+    state.chunkStartChar = 0;
+    updateNarrationProgress();
+    if (state.chunkIndex >= state.chunks.length) {
+      finishNarration();
+      return;
+    }
+    state.chunkTimer = setTimeout(() => {
+      if (token === state.speechToken && state.speaking) speakCurrentChunk();
+    }, 130);
   };
   utterance.onerror = event => {
-    if (event.error !== "canceled") showToast("読み上げを開始できませんでした");
-    stopSpeech();
+    if (token !== state.speechToken || ["canceled", "interrupted"].includes(event.error)) return;
+    cancelNarration(false);
+    $("#playerStatus").textContent = "読み上げを開始できませんでした";
+    showToast("別の声を選ぶか、ブラウザの音声設定をご確認ください");
   };
+
   state.utterance = utterance;
   state.speaking = true;
+  state.paused = false;
   state.startedAt = Date.now();
-  speechSynthesis.cancel();
+  state.chunkStartChar = state.chunkCharIndex;
   speechSynthesis.speak(utterance);
   $("#playButton").textContent = "❚❚";
-  $("#playerStatus").textContent = "読み聞かせ中";
+  $("#playerStatus").textContent = `${currentVoiceLabel()}で読み聞かせ中`;
   startProgressTimer();
 }
 
-function stopSpeech() {
+function finishNarration() {
+  state.speaking = false;
+  state.paused = false;
+  state.utterance = null;
+  state.spokenChars = state.totalChars;
+  state.chunkCharIndex = 0;
+  stopProgressTimer();
+  updateProgress(100);
+  $("#playButton").textContent = "▶";
+  $("#playerStatus").textContent = "読み終わりました";
+}
+
+function cancelNarration(reset = true) {
+  state.speechToken += 1;
+  clearTimeout(state.chunkTimer);
   if ("speechSynthesis" in window) speechSynthesis.cancel();
   state.speaking = false;
+  state.paused = false;
   state.utterance = null;
-  state.elapsed = 0;
   stopProgressTimer();
+  if (reset) {
+    state.chunkIndex = 0;
+    state.chunkOffset = 0;
+    state.chunkCharIndex = 0;
+    state.chunkStartChar = 0;
+    state.spokenChars = 0;
+    updateProgress(0);
+  }
+}
+
+function stopSpeech() {
+  cancelNarration(true);
   if ($("#playButton")) $("#playButton").textContent = "▶";
   if ($("#playerStatus")) $("#playerStatus").textContent = "読み聞かせの準備ができました";
 }
@@ -312,9 +476,8 @@ function stopSpeech() {
 function startProgressTimer() {
   stopProgressTimer();
   state.progressTimer = setInterval(() => {
-    const liveElapsed = state.elapsed + (Date.now() - state.startedAt) / 1000 * state.speed;
-    updateProgress(Math.min(100, liveElapsed / state.duration * 100));
-  }, 500);
+    updateCurrentChunkProgress();
+  }, 250);
 }
 
 function stopProgressTimer() {
@@ -329,6 +492,26 @@ function updateProgress(percent) {
   $("#currentTime").textContent = formatTime(state.duration * safe / 100);
 }
 
+function updateCurrentChunkProgress() {
+  if (!state.speaking || !state.utterance) return;
+  const remaining = state.chunks[state.chunkIndex]?.slice(state.chunkOffset).length || 0;
+  const settings = effectiveVoiceSettings();
+  const estimatedChars = state.chunkStartChar + (Date.now() - state.startedAt) / 1000 * 5.2 * settings.rate;
+  state.chunkCharIndex = Math.min(remaining, Math.max(state.chunkCharIndex, estimatedChars));
+  const percent = state.totalChars ? (state.spokenChars + state.chunkCharIndex) / state.totalChars * 100 : 0;
+  updateProgress(percent);
+}
+
+function currentNarrationChars() {
+  if (state.speaking) updateCurrentChunkProgress();
+  return Math.min(state.totalChars, state.spokenChars + state.chunkCharIndex);
+}
+
+function updateNarrationProgress() {
+  const percent = state.totalChars ? (state.spokenChars + state.chunkCharIndex) / state.totalChars * 100 : 0;
+  updateProgress(percent);
+}
+
 function formatTime(seconds) {
   const minutes = Math.floor(seconds / 60);
   return `${minutes}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
@@ -339,20 +522,197 @@ function changeSpeed() {
   const next = speeds[(speeds.indexOf(state.speed) + 1) % speeds.length];
   state.speed = next;
   $("#speedButton").textContent = `${next.toFixed(1)}×`;
-  if ("speechSynthesis" in window && (state.speaking || speechSynthesis.paused)) {
-    const wasSpeaking = state.speaking;
-    stopSpeech();
-    if (wasSpeaking) toggleSpeech();
-  }
+  restartNarrationWithCurrentSettings();
   showToast(`読み上げ速度：${next.toFixed(1)}倍`);
 }
 
 function seekRelative(seconds) {
-  const current = state.speaking ? state.elapsed + (Date.now() - state.startedAt) / 1000 * state.speed : state.elapsed;
-  state.elapsed = Math.max(0, Math.min(state.duration, current + seconds));
-  state.startedAt = Date.now();
-  updateProgress(state.elapsed / state.duration * 100);
+  const currentPercent = state.totalChars ? currentNarrationChars() / state.totalChars : 0;
+  const targetSeconds = Math.max(0, Math.min(state.duration, currentPercent * state.duration + seconds));
+  seekToPercent(targetSeconds / state.duration * 100, state.speaking);
   showToast(`${Math.abs(seconds)}秒${seconds < 0 ? "戻しました" : "進めました"}`);
+}
+
+function setNarrationPosition(targetChars) {
+  const safeTarget = Math.max(0, Math.min(state.totalChars, targetChars));
+  let cumulative = 0;
+  let index = 0;
+  while (index < state.chunks.length && cumulative + state.chunks[index].length <= safeTarget) {
+    cumulative += state.chunks[index].length;
+    index += 1;
+  }
+  state.chunkIndex = index;
+  state.chunkOffset = index < state.chunks.length ? safeTarget - cumulative : 0;
+  state.spokenChars = safeTarget;
+  state.chunkCharIndex = 0;
+  state.chunkStartChar = 0;
+  updateProgress(state.totalChars ? safeTarget / state.totalChars * 100 : 0);
+}
+
+function seekToPercent(percent, autoplay = false) {
+  const target = state.totalChars * Math.max(0, Math.min(100, percent)) / 100;
+  cancelNarration(false);
+  setNarrationPosition(target);
+  if (autoplay && state.chunkIndex < state.chunks.length) speakCurrentChunk();
+  else {
+    $("#playButton").textContent = "▶";
+    $("#playerStatus").textContent = "読み聞かせの準備ができました";
+  }
+}
+
+function restartNarrationWithCurrentSettings() {
+  if (!("speechSynthesis" in window)) return;
+  const wasSpeaking = state.speaking;
+  const wasPaused = state.paused;
+  if (!wasSpeaking && !wasPaused) return;
+  const position = currentNarrationChars();
+  cancelNarration(false);
+  setNarrationPosition(position);
+  if (wasSpeaking) speakCurrentChunk();
+  else {
+    state.paused = true;
+    $("#playerStatus").textContent = "一時停止中";
+  }
+}
+
+function loadVoices() {
+  if (!("speechSynthesis" in window)) return;
+  const voices = speechSynthesis.getVoices();
+  state.voices = voices
+    .filter(voice => /^ja(?:-|_)/i.test(voice.lang) || /japanese|日本/i.test(`${voice.name} ${voice.lang}`))
+    .sort((a, b) => {
+      const quality = voice => /natural|premium|enhanced|neural/i.test(voice.name) ? 0 : voice.localService ? 2 : 1;
+      return quality(a) - quality(b) || a.name.localeCompare(b.name, "ja");
+    });
+  if (state.selectedVoiceURI && !state.voices.some(voice => voice.voiceURI === state.selectedVoiceURI)) {
+    state.selectedVoiceURI = "";
+    localStorage.removeItem("yomuyoru-voice-uri");
+  }
+  renderVoiceOptions();
+  updateVoiceButton();
+}
+
+function shortVoiceName(name) {
+  return name
+    .replace(/Microsoft|Google|Apple/gi, "")
+    .replace(/Online|Natural|Premium|Enhanced|Neural/gi, "")
+    .replace(/[（(].*?[）)]/g, "")
+    .replace(/Japanese|日本語/gi, "")
+    .replace(/\s+/g, " ")
+    .replace(/\s*-\s*$/, "")
+    .trim() || "端末の声";
+}
+
+function voiceQualityLabel(voice) {
+  if (/natural|premium|enhanced|neural/i.test(voice.name)) return "高音質";
+  if (!voice.localService) return "オンライン";
+  return "";
+}
+
+function renderVoiceOptions() {
+  const list = $("#voiceList");
+  if (!list) return;
+  const autoSelected = !state.selectedVoiceURI;
+  const autoVoice = selectedVoice();
+  const options = [`
+    <button class="voice-option ${autoSelected ? "selected" : ""}" type="button" data-voice-uri="" role="radio" aria-checked="${autoSelected}">
+      <span class="voice-avatar">✦</span>
+      <span class="voice-option-copy"><strong>高音質をおまかせ</strong><small>${autoVoice ? `${escapeText(shortVoiceName(autoVoice.name))}を優先` : "端末の標準音声"}</small></span>
+      <span class="voice-option-check">✓</span>
+    </button>`];
+
+  state.voices.forEach((voice) => {
+    const selected = state.selectedVoiceURI === voice.voiceURI;
+    const badge = voiceQualityLabel(voice);
+    options.push(`
+      <button class="voice-option ${selected ? "selected" : ""}" type="button" data-voice-uri="${escapeAttribute(voice.voiceURI)}" role="radio" aria-checked="${selected}">
+        <span class="voice-avatar">♬</span>
+        <span class="voice-option-copy"><strong>${escapeText(shortVoiceName(voice.name))}</strong><small>${escapeText(voice.lang)}${voice.localService ? " ・ 端末内" : " ・ ネット接続"}</small></span>
+        ${badge ? `<span class="voice-badge">${badge}</span>` : `<span class="voice-option-check">✓</span>`}
+      </button>`);
+  });
+  list.innerHTML = options.join("");
+  $("#voiceCount").textContent = state.voices.length ? `${state.voices.length}種類` : "標準音声";
+  $$(".voice-option", list).forEach(button => button.addEventListener("click", () => selectVoice(button.dataset.voiceUri || "")));
+  updateVoiceStyleSelection();
+}
+
+function selectVoice(uri) {
+  state.selectedVoiceURI = uri;
+  if (uri) localStorage.setItem("yomuyoru-voice-uri", uri);
+  else localStorage.removeItem("yomuyoru-voice-uri");
+  renderVoiceOptions();
+  updateVoiceButton();
+}
+
+function selectVoiceStyle(style) {
+  if (!voiceStyles[style]) return;
+  state.voiceStyle = style;
+  localStorage.setItem("yomuyoru-voice-style", style);
+  updateVoiceStyleSelection();
+  updateVoiceButton();
+}
+
+function updateVoiceStyleSelection() {
+  $$("[data-voice-style]").forEach(button => {
+    const selected = button.dataset.voiceStyle === state.voiceStyle;
+    button.classList.toggle("selected", selected);
+    button.setAttribute("aria-checked", String(selected));
+  });
+}
+
+function updateVoiceButton() {
+  const label = $("#voiceButtonLabel");
+  if (label) label.textContent = currentVoiceLabel();
+}
+
+function openVoicePicker() {
+  if (!("speechSynthesis" in window)) {
+    showToast("このブラウザでは声を選択できません");
+    return;
+  }
+  loadVoices();
+  state.pickerWasSpeaking = state.speaking;
+  state.pickerWasPaused = state.paused;
+  state.pickerPositionChars = currentNarrationChars();
+  cancelNarration(false);
+  setNarrationPosition(state.pickerPositionChars);
+  $("#voicePicker").classList.add("open");
+  $("#voicePicker").setAttribute("aria-hidden", "false");
+  setTimeout(() => $("[data-close-voice].icon-button").focus(), 60);
+}
+
+function closeVoicePicker() {
+  if (!$("#voicePicker").classList.contains("open")) return;
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
+  state.speechToken += 1;
+  $("#voicePicker").classList.remove("open");
+  $("#voicePicker").setAttribute("aria-hidden", "true");
+  setNarrationPosition(state.pickerPositionChars);
+  if (state.pickerWasSpeaking) speakCurrentChunk();
+  else if (state.pickerWasPaused) {
+    state.paused = true;
+    $("#playerStatus").textContent = "一時停止中";
+  }
+  state.pickerWasSpeaking = false;
+  state.pickerWasPaused = false;
+}
+
+function previewSelectedVoice() {
+  if (!("speechSynthesis" in window)) return;
+  speechSynthesis.cancel();
+  const sample = new SpeechSynthesisUtterance("こんばんは。よむよるの物語を、ゆっくりお楽しみください。");
+  const settings = effectiveVoiceSettings();
+  const voice = selectedVoice();
+  sample.lang = voice?.lang || "ja-JP";
+  sample.rate = settings.rate;
+  sample.pitch = settings.pitch;
+  if (voice) sample.voice = voice;
+  $("#previewVoice").innerHTML = "<span>■</span> 試聴しています";
+  const done = () => { $("#previewVoice").innerHTML = "<span>▶</span> この声を試す"; };
+  sample.onend = done;
+  sample.onerror = done;
+  speechSynthesis.speak(sample);
 }
 
 function toggleFavorite() {
@@ -436,6 +796,10 @@ $("#generateStory").addEventListener("click", showGenerating);
 $$("[data-close-reader]").forEach(button => button.addEventListener("click", closeReader));
 $("#playButton").addEventListener("click", toggleSpeech);
 $("#speedButton").addEventListener("click", changeSpeed);
+$("#voiceButton").addEventListener("click", openVoicePicker);
+$$("[data-close-voice]").forEach(button => button.addEventListener("click", closeVoicePicker));
+$$("[data-voice-style]").forEach(button => button.addEventListener("click", () => selectVoiceStyle(button.dataset.voiceStyle)));
+$("#previewVoice").addEventListener("click", previewSelectedVoice);
 $("#rewindButton").addEventListener("click", () => seekRelative(-10));
 $("#forwardButton").addEventListener("click", () => seekRelative(10));
 $("#favoriteButton").addEventListener("click", toggleFavorite);
@@ -443,9 +807,7 @@ $("#shareButton").addEventListener("click", shareStory);
 $("#progressTrack").addEventListener("click", event => {
   const rect = event.currentTarget.getBoundingClientRect();
   const percent = (event.clientX - rect.left) / rect.width * 100;
-  state.elapsed = state.duration * percent / 100;
-  state.startedAt = Date.now();
-  updateProgress(percent);
+  seekToPercent(percent, state.speaking);
 });
 
 $$(".shelf-tabs button").forEach(button => button.addEventListener("click", () => {
@@ -464,7 +826,8 @@ $("#mobileFavorites").addEventListener("click", () => {
 });
 
 document.addEventListener("keydown", event => {
-  if (event.key === "Escape" && $("#reader").classList.contains("open")) closeReader();
+  if (event.key === "Escape" && $("#voicePicker").classList.contains("open")) closeVoicePicker();
+  else if (event.key === "Escape" && $("#reader").classList.contains("open")) closeReader();
   if (event.code === "Space" && $("#reader").classList.contains("open") && !["INPUT", "BUTTON"].includes(document.activeElement.tagName)) {
     event.preventDefault();
     toggleSpeech();
@@ -472,4 +835,11 @@ document.addEventListener("keydown", event => {
 });
 
 window.addEventListener("beforeunload", () => { if ("speechSynthesis" in window) speechSynthesis.cancel(); });
+if ("speechSynthesis" in window) {
+  loadVoices();
+  speechSynthesis.addEventListener?.("voiceschanged", loadVoices);
+  setTimeout(loadVoices, 250);
+}
+updateVoiceStyleSelection();
+updateVoiceButton();
 renderShelf();

@@ -202,7 +202,12 @@
         <div class="player" aria-label="読み聞かせプレイヤー">
           <div class="player-topline">
             <span id="playerStatus">読み聞かせの準備ができました</span>
-            <button id="speedButton" aria-label="再生速度">1.0×</button>
+            <div class="player-settings">
+              <button class="voice-button" id="voiceButton" aria-label="読み聞かせの声を選ぶ" aria-haspopup="dialog">
+                <span aria-hidden="true">♬</span><strong id="voiceButtonLabel">おまかせ</strong>
+              </button>
+              <button id="speedButton" aria-label="再生速度">1.0×</button>
+            </div>
           </div>
           <div class="progress-track" id="progressTrack" role="slider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0"><span id="progressFill"></span></div>
           <div class="player-controls">
@@ -216,6 +221,50 @@
           </div>
         </div>
       </article>
+    </div>
+
+    <div class="voice-picker" id="voicePicker" aria-hidden="true">
+      <div class="voice-picker-backdrop" data-close-voice></div>
+      <section class="voice-picker-panel" role="dialog" aria-modal="true" aria-labelledby="voicePickerTitle">
+        <header class="voice-picker-header">
+          <div>
+            <p class="section-kicker">NARRATOR VOICE</p>
+            <h2 id="voicePickerTitle">読み聞かせの声</h2>
+          </div>
+          <button class="icon-button" data-close-voice aria-label="声の選択を閉じる">×</button>
+        </header>
+        <div class="voice-picker-scroll">
+          <fieldset class="voice-section">
+            <legend>声の雰囲気</legend>
+            <div class="voice-style-grid" id="voiceStyleGrid" role="radiogroup" aria-label="声の雰囲気">
+              <button type="button" data-voice-style="natural" role="radio">
+                <span>☾</span><strong>自然</strong><small>聞きやすい標準</small><i>✓</i>
+              </button>
+              <button type="button" data-voice-style="gentle" role="radio">
+                <span>♡</span><strong>やわらか</strong><small>ゆっくり優しく</small><i>✓</i>
+              </button>
+              <button type="button" data-voice-style="calm" role="radio">
+                <span>◌</span><strong>落ち着き</strong><small>低めで穏やか</small><i>✓</i>
+              </button>
+              <button type="button" data-voice-style="bright" role="radio">
+                <span>✦</span><strong>明るめ</strong><small>軽やかで元気</small><i>✓</i>
+              </button>
+            </div>
+          </fieldset>
+          <section class="voice-section" aria-labelledby="deviceVoiceTitle">
+            <div class="voice-section-heading">
+              <div><h3 id="deviceVoiceTitle">声の種類</h3><p>この端末で使える日本語音声</p></div>
+              <span id="voiceCount">読み込み中</span>
+            </div>
+            <div class="voice-list" id="voiceList" role="radiogroup" aria-label="日本語音声"></div>
+          </section>
+          <p class="voice-note"><span>i</span> 利用できる声は端末やブラウザによって異なります。「高音質」の声がある場合は優先して選ばれます。</p>
+        </div>
+        <footer class="voice-picker-footer">
+          <button class="preview-voice" id="previewVoice" type="button"><span>▶</span> この声を試す</button>
+          <button class="confirm-voice" data-close-voice type="button">この声で聴く</button>
+        </footer>
+      </section>
     </div>
 
     <div class="generating" id="generating" aria-hidden="true">
